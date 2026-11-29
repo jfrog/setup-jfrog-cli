@@ -91,6 +91,11 @@ describe('isJobSummarySupported', () => {
         expect(JobSummary.isJobSummarySupported()).toBe(true);
     });
 
+    it('should accept a version with a leading v', () => {
+        jest.spyOn(core, 'getInput').mockReturnValue('v2.66.0');
+        expect(JobSummary.isJobSummarySupported()).toBe(true);
+    });
+
     it('should return false if the version is less than the minimum supported version', () => {
         const version: string = '2.65.0';
         jest.spyOn(core, 'getInput').mockReturnValue(version);
