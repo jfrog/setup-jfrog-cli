@@ -7,7 +7,7 @@ import { chmodSync } from 'fs';
 import { arch, platform } from 'os';
 
 import { join } from 'path';
-import { gte, lt } from 'semver';
+import { clean, gte, lt } from 'semver';
 
 import { DownloadDetails, JfrogCredentials } from './types';
 import { OidcUtils } from './oidc-utils';
@@ -107,8 +107,34 @@ export class Utils {
         return v.trim();
     }
 
+    /**
+     * Read the "version" input.
+     * A leading "v" and surrounding whitespace are removed, so "v2.80.0" is read as "2.80.0".
+     * @returns 'latest', a full X.Y.Z version, or an empty string when the input is empty
+     * @throws if the input is not 'latest' and not a full X.Y.Z version
+     */
+    public static getCliVersion(): string {
+        const input: string = core.getInput(Utils.CLI_VERSION_ARG).trim();
+        if (input === '' || input === Utils.LATEST_CLI_VERSION) {
+            return input;
+        }
+        const version: string | null = clean(input);
+        if (!version) {
+            throw new Error(
+                "Invalid JFrog CLI version '" +
+                    input +
+                    "' in the '" +
+                    Utils.CLI_VERSION_ARG +
+                    "' input. Use a full version such as 2.80.0, or '" +
+                    Utils.LATEST_CLI_VERSION +
+                    "'.",
+            );
+        }
+        return version;
+    }
+
     public static async getAndAddCliToPath(jfrogCredentials: JfrogCredentials) {
-        let version: string = core.getInput(Utils.CLI_VERSION_ARG);
+        let version: string = Utils.getCliVersion();
         let cliRemote: string = core.getInput(Utils.CLI_REMOTE_ARG);
         const isLatestVer: boolean = version === Utils.LATEST_CLI_VERSION;
         Utils.logIfLatestDownloadedFromRemote(version, cliRemote);
@@ -558,7 +584,7 @@ export class Utils {
             core.warning('enable-package-alias is true but GITHUB_PATH is not set (not running in GitHub Actions?). Skipping package-alias setup.');
             return;
         }
-        const version: string = core.getInput(Utils.CLI_VERSION_ARG);
+        const version: string = Utils.getCliVersion();
         if (version !== Utils.LATEST_CLI_VERSION && !gte(version, this.MIN_CLI_VERSION_PACKAGE_ALIAS)) {
             core.warning(
                 'Package aliasing requires JFrog CLI ' +

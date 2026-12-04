@@ -53,7 +53,7 @@ export class JobSummary {
     }
 
     public static isJobSummarySupported(): boolean {
-        const version: string = core.getInput(Utils.CLI_VERSION_ARG);
+        const version: string = Utils.getCliVersion();
         return version === Utils.LATEST_CLI_VERSION || gte(version, this.MIN_CLI_VERSION_JOB_SUMMARY);
     }
 

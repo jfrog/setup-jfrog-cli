@@ -394,6 +394,61 @@ describe('getAndAddCliToPath latest + download-repository', () => {
     });
 });
 
+describe('getCliVersion', () => {
+    const myCore: jest.Mocked<typeof core> = core as any;
+
+    test.each([
+        ['2.91.0', '2.91.0'],
+        ['v2.91.0', '2.91.0'],
+        [' 2.91.0 ', '2.91.0'],
+        ['latest', 'latest'],
+        ['', ''],
+    ])("reads '%s' as '%s'", (input: string, expected: string) => {
+        myCore.getInput.mockImplementation((name: string) => (name === Utils.CLI_VERSION_ARG ? input : ''));
+        expect(Utils.getCliVersion()).toBe(expected);
+    });
+
+    test.each(['2.80', '2', 'two'])("rejects '%s' with a message that names the input", (input: string) => {
+        myCore.getInput.mockImplementation((name: string) => (name === Utils.CLI_VERSION_ARG ? input : ''));
+        expect(() => Utils.getCliVersion()).toThrow("Invalid JFrog CLI version '" + input + "' in the 'version' input");
+    });
+});
+
+describe('getAndAddCliToPath with a v-prefixed or partial version', () => {
+    const myCore: jest.Mocked<typeof core> = core as any;
+    const myOs: jest.Mocked<typeof os> = os as any;
+    const myToolCache: jest.Mocked<typeof toolCache> = toolCache as any;
+
+    beforeEach(() => {
+        myOs.platform.mockImplementation(() => 'linux');
+        myOs.arch.mockImplementation(() => 'amd64');
+        myToolCache.find.mockReturnValue('');
+        myToolCache.downloadTool.mockClear();
+        myToolCache.downloadTool.mockResolvedValue('/tmp/downloaded-jf');
+        jest.spyOn(Utils, 'cacheAndAddPath').mockResolvedValue();
+    });
+
+    afterEach(() => {
+        jest.spyOn(Utils, 'cacheAndAddPath').mockRestore();
+    });
+
+    test('downloads and caches v2.91.0 as 2.91.0', async () => {
+        myCore.getInput.mockImplementation((name: string) => (name === Utils.CLI_VERSION_ARG ? 'v2.91.0' : ''));
+
+        await Utils.getAndAddCliToPath({} as JfrogCredentials);
+
+        expect(myToolCache.downloadTool).toHaveBeenCalledWith(DEFAULT_CLI_URL + 'v2/2.91.0/jfrog-cli-linux-amd64/jfrog', undefined, undefined);
+        expect(Utils.cacheAndAddPath).toHaveBeenCalledWith('/tmp/downloaded-jf', '2.91.0');
+    });
+
+    test('fails with a clear error for a partial version and downloads nothing', async () => {
+        myCore.getInput.mockImplementation((name: string) => (name === Utils.CLI_VERSION_ARG ? '2.80' : ''));
+
+        await expect(Utils.getAndAddCliToPath({} as JfrogCredentials)).rejects.toThrow("Invalid JFrog CLI version '2.80' in the 'version' input");
+        expect(myToolCache.downloadTool).not.toHaveBeenCalled();
+    });
+});
+
 test('Extract download details Tests', () => {
     for (let config of [V1_CONFIG, V2_CONFIG]) {
         process.env.JF_ENV_LOCAL = config;
