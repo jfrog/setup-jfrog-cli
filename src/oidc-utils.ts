@@ -301,7 +301,7 @@ export class OidcUtils {
     }
 
     public static isCLIVersionOidcSupported(): boolean {
-        const version: string = core.getInput(Utils.CLI_VERSION_ARG) || '';
+        const version: string = Utils.getCliVersion();
         if (version === '') {
             // No input meaning default version which is supported
             return true;
