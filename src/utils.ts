@@ -2,7 +2,8 @@ import * as core from '@actions/core';
 import { exec, ExecOptions, ExecOutput, getExecOutput } from '@actions/exec';
 
 import * as toolCache from '@actions/tool-cache';
-import { chmodSync } from 'fs';
+import { createHash } from 'crypto';
+import { chmodSync, createReadStream, existsSync } from 'fs';
 
 import { arch, platform } from 'os';
 
@@ -45,6 +46,8 @@ export class Utils {
     public static readonly CLI_VERSION_ARG: string = 'version';
     // Download repository input
     public static readonly CLI_REMOTE_ARG: string = 'download-repository';
+    public static readonly CLI_DOWNLOAD_URL: string = 'download-url';
+    public static readonly CLI_DOWNLOAD_SHA256: string = 'download-sha256';
     // OpenID Connect audience input
     public static readonly OIDC_AUDIENCE_ARG: string = 'oidc-audience';
     // OpenID Connect provider_name input
@@ -111,13 +114,27 @@ export class Utils {
         let version: string = core.getInput(Utils.CLI_VERSION_ARG);
         let cliRemote: string = core.getInput(Utils.CLI_REMOTE_ARG);
         const isLatestVer: boolean = version === Utils.LATEST_CLI_VERSION;
+        const downloadUrl = core.getInput(Utils.CLI_DOWNLOAD_URL);
+        const sha256 = core.getInput(Utils.CLI_DOWNLOAD_SHA256).toLowerCase();
+        if (downloadUrl || sha256) {
+            this.validateDirectDownload(downloadUrl, sha256, version, cliRemote);
+        }
         Utils.logIfLatestDownloadedFromRemote(version, cliRemote);
 
         if (!isLatestVer && lt(version, this.MIN_CLI_VERSION)) {
             throw new Error('Requested to download JFrog CLI version ' + version + ' but must be at least ' + this.MIN_CLI_VERSION);
         }
-        if (!isLatestVer && this.loadFromCache(version)) {
+        if (!isLatestVer && (await this.loadFromCache(version, sha256))) {
             core.info('Found JFrog CLI in cache. No need to download');
+            return;
+        }
+        if (downloadUrl) {
+            core.info('Downloading JFrog CLI from the configured download-url');
+            const executable = await toolCache.downloadTool(downloadUrl);
+            if (!(await this.matchesSha256(executable, sha256))) {
+                throw new Error('JFrog CLI download failed SHA-256 verification. Check download-url and download-sha256 for this runner.');
+            }
+            await this.cacheAndAddPath(executable, version, sha256);
             return;
         }
         // To download CLI from a remote repository, we first need to fetch an access token.
@@ -136,22 +153,66 @@ export class Utils {
         await this.cacheAndAddPath(downloadedExecutable, version);
     }
 
+    private static validateDirectDownload(url: string, sha256: string, version: string, repository: string): void {
+        if (!url) {
+            throw new Error('download-sha256 requires download-url.');
+        }
+        if (repository) {
+            throw new Error('Specify only one of download-url and download-repository.');
+        }
+        if (!/^\d+\.\d+\.\d+$/.test(version)) {
+            throw new Error('download-url requires a concrete X.Y.Z CLI version.');
+        }
+        if (!/^[a-f0-9]{64}$/.test(sha256)) {
+            throw new Error('download-url requires a 64-character hexadecimal download-sha256.');
+        }
+        const parsed = URL.canParse(url) && new URL(url);
+        if (!parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
+            throw new Error('download-url must be an HTTPS URL without credentials, query parameters or fragments.');
+        }
+    }
+
+    private static async matchesSha256(file: string, expected: string): Promise<boolean> {
+        if (!existsSync(file)) {
+            return false;
+        }
+        const hash = createHash('sha256');
+        for await (const chunk of createReadStream(file)) {
+            hash.update(chunk);
+        }
+        return hash.digest('hex') === expected;
+    }
+
+    // A mirrored binary must never replace a standard CLI cache entry for the same version.
+    private static cacheKey(name: string, sha256: string): string {
+        return sha256 ? `${name}-${sha256}` : name;
+    }
+
     /**
      * Try to load the JFrog CLI executables from cache.
      *
      * @param version       - JFrog CLI version
+     * @param sha256        - Expected digest for a direct download, including during post-job cleanup
      * @returns true if the CLI executable was loaded from cache and added to path
      */
-    public static loadFromCache(version: string): boolean {
+    public static async loadFromCache(version: string, sha256 = ''): Promise<boolean> {
         const jfFileName: string = Utils.getJfExecutableName();
         const jfrogFileName: string = Utils.getJFrogExecutableName();
         if (version === Utils.LATEST_CLI_VERSION) {
             // If the version is 'latest', we keep it on cache as 100.100.100
             version = Utils.LATEST_SEMVER;
         }
-        const jfExecDir: string = toolCache.find(jfFileName, version);
-        const jfrogExecDir: string = toolCache.find(jfrogFileName, version);
+        const jfExecDir: string = toolCache.find(this.cacheKey(jfFileName, sha256), version);
+        const jfrogExecDir: string = toolCache.find(this.cacheKey(jfrogFileName, sha256), version);
         if (jfExecDir && jfrogExecDir) {
+            if (
+                sha256 &&
+                (!(await this.matchesSha256(join(jfExecDir, jfFileName), sha256)) ||
+                    !(await this.matchesSha256(join(jfrogExecDir, jfrogFileName), sha256)))
+            ) {
+                core.warning('Ignoring cached JFrog CLI executables that failed SHA-256 verification.');
+                return false;
+            }
             core.addPath(jfExecDir);
             core.addPath(jfrogExecDir);
 
@@ -164,18 +225,19 @@ export class Utils {
      * Add JFrog CLI executables to cache and to the system path.
      * @param downloadedExecutable - Path to the downloaded JFrog CLI executable
      * @param version              - JFrog CLI version
+     * @param sha256               - Verified digest for a direct download
      */
-    public static async cacheAndAddPath(downloadedExecutable: string, version: string) {
+    public static async cacheAndAddPath(downloadedExecutable: string, version: string, sha256 = '') {
         if (version === Utils.LATEST_CLI_VERSION) {
             // If the version is 'latest', we keep it on cache as 100.100.100 as GitHub actions cache supports only semver versions
             version = Utils.LATEST_SEMVER;
         }
         const jfFileName: string = Utils.getJfExecutableName();
         const jfrogFileName: string = Utils.getJFrogExecutableName();
-        let jfCacheDir: string = await toolCache.cacheFile(downloadedExecutable, jfFileName, jfFileName, version);
+        let jfCacheDir: string = await toolCache.cacheFile(downloadedExecutable, jfFileName, this.cacheKey(jfFileName, sha256), version);
         core.addPath(jfCacheDir);
 
-        let jfrogCacheDir: string = await toolCache.cacheFile(downloadedExecutable, jfrogFileName, jfrogFileName, version);
+        let jfrogCacheDir: string = await toolCache.cacheFile(downloadedExecutable, jfrogFileName, this.cacheKey(jfrogFileName, sha256), version);
         core.addPath(jfrogCacheDir);
 
         if (!Utils.isWindows()) {
