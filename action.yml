@@ -9,6 +9,12 @@ inputs:
     download-repository:
         description: "Remote repository in Artifactory pointing to 'https://releases.jfrog.io/artifactory/jfrog-cli'. Use this parameter in case you don't have an Internet access. When the repository stores artifacts locally, prefer a concrete version over latest: latest is requested as the literal v2/[RELEASE] path, and the binary cached under that path can keep being served on later runs."
         required: false
+    download-url:
+        description: "Anonymous HTTPS URL of the JFrog CLI executable for this runner. Requires download-sha256 and a concrete version. Mutually exclusive with download-repository."
+        required: false
+    download-sha256:
+        description: "Expected SHA-256 of the executable from download-url, as 64 hexadecimal characters."
+        required: false
     oidc-provider-name:
         description: "Provider Name's value that was set in OpenId Connect integration in the JFrog platform."
         required: false

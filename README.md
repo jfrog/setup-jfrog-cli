@@ -20,6 +20,7 @@
     -   [Setting the JFrog Project Key](#setting-the-jfrog-project-key)
     -   [Monorepo Support](#monorepo-support)
     -   [Downloading JFrog CLI from Artifactory](#downloading-jfrog-cli-from-artifactory)
+    -   [Downloading JFrog CLI from an HTTPS mirror](#downloading-jfrog-cli-from-an-https-mirror)
     -   [Custom Server ID and Multi-Configuration](#custom-server-id-and-multi-configuration)
     -   [Enabling Package Alias](#enabling-package-alias)
 -   [JFrog Job Summary](#jfrog-job-summary)
@@ -442,6 +443,31 @@ Here's how you do this:
           version: X.Y.Z
           download-repository: jfrog-cli-remote
     ```
+</details>
+
+<details>
+    <summary>Downloading JFrog CLI from an HTTPS mirror</summary>
+
+### Downloading JFrog CLI from an HTTPS mirror
+
+Use `download-url` when a runner can reach a trusted mirror but cannot reach `releases.jfrog.io`. For example, a build might get the CLI from a read-only mirror on the corporate network and publish artifacts to JFrog Cloud. The URL points directly to the executable for the runner's OS and architecture. The action sends no JFrog credentials to the mirror. `JF_URL` and the authentication inputs still configure the target platform.
+
+Add these inputs to your setup step. This example assumes Linux x64 and an existing OIDC configuration with `id-token: write`.
+
+```yaml
+env:
+    JF_URL: ${{ vars.JF_URL }}
+with:
+    oidc-provider-name: github
+    version: '2.137.0'
+    download-url: https://mirror.example.org/cli/2.137.0/linux-amd64/jf
+    download-sha256: ${{ vars.JF_CLI_LINUX_AMD64_SHA256 }}
+```
+
+Pin a concrete CLI version and obtain the 64-character SHA-256 digest from a trusted source independent of the download. Keep the URL, version and digest in sync. The digest identifies the binary. The action does not infer its version from the URL. Use an anonymous HTTPS endpoint without credentials, query parameters or fragments. Omit `download-repository`.
+
+The action verifies the download before caching it. Mirrored executables use separate cache entries keyed by digest, version and architecture. The action also verifies both cached commands before adding them to `PATH`. If a fresh download fails or its digest differs, setup fails without contacting the public release service.
+
 </details>
 
 <details>

@@ -175,7 +175,12 @@ async function generateJobSummary() {
 }
 
 async function shouldSkipCleanup(): Promise<boolean> {
-    if (!Utils.loadFromCache(core.getInput(Utils.CLI_VERSION_ARG))) {
+    const sha256 = core.getInput(Utils.CLI_DOWNLOAD_SHA256).toLowerCase();
+    // If setup rejected an invalid digest, never fall back to an unverified CLI during cleanup.
+    if ((core.getInput(Utils.CLI_DOWNLOAD_URL) || sha256) && !/^[a-f0-9]{64}$/.test(sha256)) {
+        return true;
+    }
+    if (!(await Utils.loadFromCache(core.getInput(Utils.CLI_VERSION_ARG), sha256))) {
         core.warning('Could not find JFrog CLI executable. Skipping cleanup.');
         return true;
     }
